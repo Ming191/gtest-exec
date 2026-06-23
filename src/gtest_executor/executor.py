@@ -58,6 +58,9 @@ class GTestExecutor:
         timeout_sec: float = 30.0,
         compiler: str = "g++",
         gcov_tool: str = "gcov",
+        coverage_backend: str = "gcov",
+        llvm_profdata: str = "llvm-profdata",
+        llvm_cov: str = "llvm-cov",
     ) -> None:
         self._include_dirs = [str(d) for d in (include_dirs or [])]
         self._project_sources = [str(s) for s in (project_sources or [])]
@@ -65,6 +68,9 @@ class GTestExecutor:
         self._timeout_sec = timeout_sec
         self._compiler = compiler
         self._gcov_tool = gcov_tool
+        self._coverage_backend = coverage_backend
+        self._llvm_profdata = llvm_profdata
+        self._llvm_cov = llvm_cov
         self._pipeline = Pipeline()
 
     # ── TestCaseExecutor protocol ─────────────────────────────────────────────
@@ -92,6 +98,9 @@ class GTestExecutor:
             timeout_sec=self._timeout_sec,
             compiler=self._compiler,
             gcov_tool=self._gcov_tool,
+            coverage_backend=self._coverage_backend,  # type: ignore[arg-type]
+            llvm_profdata=self._llvm_profdata,
+            llvm_cov=self._llvm_cov,
         )
         logger.info(
             "GTestExecutor.execute: %s / %s",

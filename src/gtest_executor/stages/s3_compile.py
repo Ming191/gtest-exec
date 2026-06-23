@@ -14,6 +14,10 @@ _COVERAGE_FLAGS = [
     "-ftest-coverage",
     "-fprofile-abs-path",   # write .gcda next to .gcno → predictable location
 ]
+_LLVM_COVERAGE_FLAGS = [
+    "-fprofile-instr-generate",
+    "-fcoverage-mapping",
+]
 _COMMON_FLAGS = ["-O0", "-g"]
 
 
@@ -127,7 +131,7 @@ class S3_Compile:
             [
                 vi.toolchain.compiler,
                 *_COMMON_FLAGS,
-                *_COVERAGE_FLAGS,
+                *_coverage_flags(vi),
                 "-c", str(gf.harness_path),
                 "-o", str(harness_obj),
                 *include_flags,
@@ -137,11 +141,15 @@ class S3_Compile:
         )
         _verify_file(harness_obj, "harness.o", "compile_unity")
 
-        # gcno file for the source (tracked by original filename in unity build)
-        gcno_path = gf.tmp_dir / f"{gf.source_copy.stem}.gcno"
-        if not gcno_path.exists():
-            # Fallback: might be named after the harness file
-            gcno_path = gf.harness_path.with_suffix(".gcno")
+        if vi.toolchain.coverage_backend == "gcov":
+            # gcno file for the source (tracked by original filename in unity build)
+            gcno_path = gf.tmp_dir / f"{gf.source_copy.stem}.gcno"
+            if not gcno_path.exists():
+                # Fallback: might be named after the harness file
+                gcno_path = gf.harness_path.with_suffix(".gcno")
+        else:
+            # LLVM coverage has no .gcno; use harness object as artifact sentinel.
+            gcno_path = harness_obj
 
         # Step C: link harness.o + dep objects → binary
         binary_path = gf.tmp_dir / "test_binary"
@@ -151,8 +159,7 @@ class S3_Compile:
                 vi.toolchain.compiler,
                 str(harness_obj),
                 *[str(o) for o in dep_objs],
-                "-fprofile-arcs",
-                "-lgcov",
+                *_link_coverage_flags(vi),
                 "-o", str(binary_path),
                 *extra,
             ],
@@ -179,9 +186,8 @@ class S3_Compile:
             errors.append(f"Binary exists but is not executable: {cb.binary_path}")
         if not cb.gcno_path.exists():
             errors.append(
-                f"Coverage notes file (.gcno) not found: {cb.gcno_path}. "
-                "GCC may not have generated gcov instrumentation — "
-                "verify that -fprofile-arcs -ftest-coverage were applied."
+                f"Coverage compile artifact not found: {cb.gcno_path}. "
+                "Coverage instrumentation may not have been applied."
             )
         return errors
 
@@ -225,6 +231,18 @@ def _run_step(step: str, cmd: list[str], cwd: Path) -> str:
             proc.returncode,
         )
     return proc.stderr  # non-fatal warnings
+
+
+def _coverage_flags(vi: ValidatedInput) -> list[str]:
+    if vi.toolchain.coverage_backend == "llvm":
+        return _LLVM_COVERAGE_FLAGS
+    return _COVERAGE_FLAGS
+
+
+def _link_coverage_flags(vi: ValidatedInput) -> list[str]:
+    if vi.toolchain.coverage_backend == "llvm":
+        return _LLVM_COVERAGE_FLAGS
+    return ["-fprofile-arcs", "-lgcov"]
 
 
 def _verify_file(path: Path, name: str, step: str) -> None:

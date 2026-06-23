@@ -26,7 +26,7 @@ class S1_ValidateInput:
     Preconditions checked:
       - absolute_path and test_body are non-empty
       - source file portion of absolute_path resolves to an existing file
-      - compiler and gcov binaries are on PATH and executable
+      - compiler and coverage-tool binaries are on PATH and executable
       - source file extension is a recognised C or C++ extension
 
     Postconditions verified:
@@ -44,7 +44,13 @@ class S1_ValidateInput:
         compiler = req.compiler if req.compiler else ("gcc" if language == "c" else "g++")
 
         try:
-            toolchain = self._probe_toolchain(compiler, req.gcov_tool)
+            toolchain = self._probe_toolchain(
+                compiler,
+                req.gcov_tool,
+                req.coverage_backend,
+                req.llvm_profdata,
+                req.llvm_cov,
+            )
         except ToolchainError as exc:
             return StageResult.failure(STAGE, str(exc), evidence={"tool": exc.tool})
 
@@ -126,19 +132,42 @@ class S1_ValidateInput:
 
     # ── toolchain probing ────────────────────────────────────────────────────
 
-    def _probe_toolchain(self, compiler: str, gcov: str) -> Toolchain:
+    def _probe_toolchain(
+        self,
+        compiler: str,
+        gcov: str,
+        coverage_backend: str,
+        llvm_profdata: str,
+        llvm_cov: str,
+    ) -> Toolchain:
         if not shutil.which(compiler):
             raise ToolchainError(compiler, "not found on PATH")
-        if not shutil.which(gcov):
+        if coverage_backend not in ("gcov", "llvm"):
+            raise ToolchainError(coverage_backend, "coverage_backend must be 'gcov' or 'llvm'")
+        if coverage_backend == "gcov" and not shutil.which(gcov):
             raise ToolchainError(gcov, "not found on PATH")
+        if coverage_backend == "llvm":
+            if not shutil.which(llvm_profdata):
+                raise ToolchainError(llvm_profdata, "not found on PATH")
+            if not shutil.which(llvm_cov):
+                raise ToolchainError(llvm_cov, "not found on PATH")
 
         compiler_version = self._version_string(compiler, ["--version"])
-        gcov_version = self._version_string(gcov, ["--version"])
+        gcov_version = self._version_string(gcov, ["--version"]) if coverage_backend == "gcov" else ""
+        llvm_profdata_version = (
+            self._version_string(llvm_profdata, ["--version"]) if coverage_backend == "llvm" else ""
+        )
+        llvm_cov_version = self._version_string(llvm_cov, ["--version"]) if coverage_backend == "llvm" else ""
         return Toolchain(
             compiler=compiler,
             gcov=gcov,
+            coverage_backend=coverage_backend,  # type: ignore[arg-type]
+            llvm_profdata=llvm_profdata,
+            llvm_cov=llvm_cov,
             compiler_version=compiler_version,
             gcov_version=gcov_version,
+            llvm_profdata_version=llvm_profdata_version,
+            llvm_cov_version=llvm_cov_version,
         )
 
     @staticmethod
@@ -160,8 +189,13 @@ class S1_ValidateInput:
         errors: list[str] = []
         if not toolchain.compiler_version:
             errors.append(f"'{toolchain.compiler} --version' produced no output")
-        if not toolchain.gcov_version:
+        if toolchain.coverage_backend == "gcov" and not toolchain.gcov_version:
             errors.append(f"'{toolchain.gcov} --version' produced no output")
+        if toolchain.coverage_backend == "llvm":
+            if not toolchain.llvm_profdata_version:
+                errors.append(f"'{toolchain.llvm_profdata} --version' produced no output")
+            if not toolchain.llvm_cov_version:
+                errors.append(f"'{toolchain.llvm_cov} --version' produced no output")
         if language not in ("c", "cpp"):
             errors.append(f"Internal error: unrecognised language '{language}'")
         return errors

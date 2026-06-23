@@ -4,6 +4,7 @@ from __future__ import annotations
 import signal
 import subprocess
 import time
+import os
 from pathlib import Path
 
 from gtest_executor.models import CompiledBinary, ExecutionOutput, GeneratedFiles, StageResult, ValidatedInput
@@ -106,12 +107,18 @@ class S4_Execute:
         t0 = time.monotonic()
         timed_out = False
 
+        profraw_path = gf.tmp_dir / "test.profraw"
+        env = os.environ.copy()
+        if vi.toolchain.coverage_backend == "llvm":
+            env["LLVM_PROFILE_FILE"] = str(profraw_path)
+
         try:
             proc = subprocess.run(
                 [str(cb.binary_path)],
                 capture_output=True,
                 text=True,
                 cwd=str(gf.tmp_dir),
+                env=env,
                 timeout=vi.timeout_sec,
             )
             exit_code = proc.returncode
@@ -137,6 +144,7 @@ class S4_Execute:
             timed_out=timed_out,
             elapsed_ms=elapsed_ms,
             gcda_path=gcda_path if isinstance(gcda_path, Path) and gcda_path.exists() else None,
+            profraw_path=profraw_path if profraw_path.exists() else None,
         )
 
     # ── postconditions ───────────────────────────────────────────────────────
@@ -156,10 +164,10 @@ class S4_Execute:
                 f"Binary terminated by signal {-output.exit_code} "
                 f"({_signal_name(-output.exit_code)}) — coverage data may be partial"
             )
-        if output.gcda_path is None:
+        if output.gcda_path is None and output.profraw_path is None:
             expected_gcda = cb.gcno_path.with_suffix(".gcda")
             warnings.append(
-                f"Expected .gcda file not found after execution: {expected_gcda}. "
+                f"Expected coverage data file not found after execution: {expected_gcda} or test.profraw. "
                 "Coverage measurement will be unavailable."
             )
         return warnings

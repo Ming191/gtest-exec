@@ -38,7 +38,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(
         prog="gtest-executor",
-        description="Local C/C++ test executor with verified gcov coverage measurement",
+        description="Local C/C++ test executor with gcov or LLVM coverage measurement",
     )
     parser.add_argument(
         "--verbose",
@@ -64,6 +64,14 @@ def main() -> None:
     run_p.add_argument("--timeout", type=float, default=30.0, metavar="SEC")
     run_p.add_argument("--compiler", default="g++", metavar="CMD")
     run_p.add_argument("--gcov", default="gcov", metavar="CMD")
+    run_p.add_argument(
+        "--coverage-backend",
+        choices=("gcov", "llvm"),
+        default="gcov",
+        help="Coverage backend: gcov or llvm (llvm-profdata + llvm-cov)",
+    )
+    run_p.add_argument("--llvm-profdata", default="llvm-profdata", metavar="CMD")
+    run_p.add_argument("--llvm-cov", default="llvm-cov", metavar="CMD")
     run_p.add_argument(
         "--extra-flag",
         action="append",
@@ -162,6 +170,9 @@ def _cmd_run(args, test_body: str) -> None:
         timeout_sec=args.timeout,
         compiler=args.compiler,
         gcov_tool=args.gcov,
+        coverage_backend=args.coverage_backend,
+        llvm_profdata=args.llvm_profdata,
+        llvm_cov=args.llvm_cov,
     )
     result = executor.execute(args.path, test_body, test_name=args.test_name)
 

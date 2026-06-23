@@ -9,6 +9,7 @@ from typing import Any, Generic, Literal, TypeVar
 T = TypeVar("T")
 
 Language = Literal["c", "cpp"]
+CoverageBackend = Literal["gcov", "llvm"]
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -42,8 +43,13 @@ class StageResult(Generic[T]):
 class Toolchain:
     compiler: str   # e.g. "g++" or "gcc"
     gcov: str       # e.g. "gcov"
+    coverage_backend: CoverageBackend
+    llvm_profdata: str
+    llvm_cov: str
     compiler_version: str
     gcov_version: str
+    llvm_profdata_version: str = ""
+    llvm_cov_version: str = ""
 
 
 @dataclass(frozen=True)
@@ -99,6 +105,7 @@ class ExecutionOutput:
     timed_out: bool
     elapsed_ms: float
     gcda_path: Path | None  # populated if gcda was found after execution
+    profraw_path: Path | None = None  # populated for LLVM coverage backend
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -246,6 +253,9 @@ class ExecutionRequest:
     timeout_sec: float = 30.0
     compiler: str = "g++"
     gcov_tool: str = "gcov"
+    coverage_backend: CoverageBackend = "gcov"
+    llvm_profdata: str = "llvm-profdata"
+    llvm_cov: str = "llvm-cov"
 
     def source_file(self) -> str:
         """Extract the file path portion from absolute_path."""

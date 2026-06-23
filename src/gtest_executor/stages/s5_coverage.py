@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import json
 from pathlib import Path
 
 from gtest_executor.models import (
@@ -68,6 +69,38 @@ class S5_ParseCoverage:
         errors = self._check_preconditions(vi, gf, cb, eo)
         if errors:
             return StageResult.failure(STAGE, "; ".join(errors))
+
+        if vi.toolchain.coverage_backend == "llvm":
+            try:
+                lines, branches = _run_llvm_cov(vi, gf, cb, eo)
+            except _GcovError as exc:
+                return StageResult.failure(STAGE, str(exc), evidence={"llvm_cov_stderr": exc.stderr})
+
+            scope = baseline.function_scope if baseline is not None else _detect_function_scope(vi, gf.source_copy)
+            source_lines = _load_source_lines(gf.source_copy)
+            coverage = RawCoverage(
+                source_path=gf.source_copy,
+                lines=lines,
+                branches=branches,
+                function_scope=scope,
+                total_lines_in_file=max((l.line_no for l in lines), default=0),
+                source_lines=source_lines,
+            )
+            post_errors = _verify_coverage_consistency(lines, branches)
+            if post_errors:
+                return StageResult.failure(STAGE, "; ".join(post_errors))
+            return StageResult.success(
+                STAGE,
+                coverage,
+                evidence={
+                    "backend": "llvm",
+                    "total_lines": len(lines),
+                    "total_branches": len(branches),
+                    "stmt_visited": sum(1 for l in lines if l.is_statement and l.count > 0),
+                    "stmt_total": sum(1 for l in lines if l.is_statement),
+                    "function_scope": f"{scope.start_line}–{scope.end_line}" if scope else "full-file",
+                },
+            )
 
         # In unity build, gcov must be run on the HARNESS gcno (not source_copy),
         # then we extract the section for the source file from the multi-file output.
@@ -150,10 +183,16 @@ class S5_ParseCoverage:
     ) -> list[str]:
         errors: list[str] = []
         if eo.gcda_path is None or not eo.gcda_path.exists():
-            errors.append(
-                "No .gcda file found — binary did not produce coverage data. "
-                "Statement and branch coverage will be reported as zero."
-            )
+            if vi.toolchain.coverage_backend == "gcov":
+                errors.append(
+                    "No .gcda file found — binary did not produce coverage data. "
+                    "Statement and branch coverage will be reported as zero."
+                )
+            elif eo.profraw_path is None or not eo.profraw_path.exists():
+                errors.append(
+                    "No LLVM .profraw file found — binary did not produce coverage data. "
+                    "Statement and branch coverage will be reported as zero."
+                )
         # gcno may be for the harness file (unity build) — find whichever exists
         if not cb.gcno_path.exists():
             errors.append(f".gcno file missing: {cb.gcno_path}")
@@ -168,6 +207,16 @@ class S5_ParseCoverage:
         cb: CompiledBinary,
     ) -> RawCoverage | None:
         """Parse gcov structure from .gcno only (before execution) for stable totals."""
+        if vi.toolchain.coverage_backend == "llvm":
+            return RawCoverage(
+                source_path=gf.source_copy,
+                lines=[],
+                branches=[],
+                function_scope=_detect_function_scope(vi, gf.source_copy),
+                total_lines_in_file=0,
+                source_lines=_load_source_lines(gf.source_copy),
+            )
+
         for pattern in ("*.gcda",):
             for gcda in gf.tmp_dir.glob(pattern):
                 try:
@@ -297,6 +346,91 @@ def _run_gcov(gcov_cmd: str, source_copy: Path, tmp_dir: Path) -> str:
             proc.stderr,
         )
     return proc.stdout
+
+
+def _run_llvm_cov(
+    vi: ValidatedInput,
+    gf: GeneratedFiles,
+    cb: CompiledBinary,
+    eo: ExecutionOutput,
+) -> tuple[list[LineCoverage], list[BranchCoverage]]:
+    if eo.profraw_path is None or not eo.profraw_path.exists():
+        raise _GcovError("LLVM profile raw file missing after execution")
+
+    profdata = gf.tmp_dir / "test.profdata"
+    _run_llvm_step(
+        [vi.toolchain.llvm_profdata, "merge", "-sparse", str(eo.profraw_path), "-o", str(profdata)],
+        gf.tmp_dir,
+        "llvm-profdata merge failed",
+    )
+    export_text = _run_llvm_step(
+        [
+            vi.toolchain.llvm_cov,
+            "export",
+            str(cb.binary_path),
+            f"-instr-profile={profdata}",
+            "-format=text",
+        ],
+        gf.tmp_dir,
+        "llvm-cov export failed",
+    )
+    return _parse_llvm_cov_export(export_text, gf.source_copy)
+
+
+def _run_llvm_step(cmd: list[str], cwd: Path, message: str) -> str:
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(cwd), timeout=30)
+    except subprocess.TimeoutExpired as exc:
+        raise _GcovError(f"{message}: timed out after 30 s") from exc
+    except OSError as exc:
+        raise _GcovError(f"{message}: {exc}") from exc
+    if proc.returncode != 0:
+        raise _GcovError(f"{message}: exit {proc.returncode}: {proc.stderr[:500]}", proc.stderr)
+    return proc.stdout
+
+
+def _parse_llvm_cov_export(text: str, source_copy: Path) -> tuple[list[LineCoverage], list[BranchCoverage]]:
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise _GcovError(f"llvm-cov export produced invalid JSON: {exc}") from exc
+
+    target = source_copy.resolve()
+    files = payload.get("data", [{}])[0].get("files", [])
+    file_entry = None
+    for entry in files:
+        filename = Path(entry.get("filename", ""))
+        if filename.name == source_copy.name or filename.resolve() == target:
+            file_entry = entry
+            break
+    if file_entry is None:
+        raise _GcovError(f"llvm-cov export did not contain source file: {source_copy.name}")
+
+    source_line_count = len(_load_source_lines(source_copy)) - 1
+    line_counts: dict[int, int] = {}
+    for segment in file_entry.get("segments", []):
+        if len(segment) >= 3:
+            line_no = int(segment[0])
+            count = int(segment[2])
+            line_counts[line_no] = max(line_counts.get(line_no, 0), count)
+
+    branches: list[BranchCoverage] = []
+    branch_idx_by_line: dict[int, int] = {}
+    for branch in file_entry.get("branches", []):
+        if len(branch) >= 6:
+            line_no = int(branch[0])
+            idx = branch_idx_by_line.get(line_no, 0)
+            true_count = int(branch[4])
+            false_count = int(branch[5])
+            branches.append(BranchCoverage(line_no=line_no, branch_index=idx, taken=true_count))
+            branches.append(BranchCoverage(line_no=line_no, branch_index=idx + 1, taken=false_count))
+            branch_idx_by_line[line_no] = idx + 2
+
+    lines = [
+        LineCoverage(line_no=i, count=line_counts.get(i, 0), is_statement=i in line_counts)
+        for i in range(1, source_line_count + 1)
+    ]
+    return lines, branches
 
 
 # ── gcov output parsing ───────────────────────────────────────────────────────
