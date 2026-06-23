@@ -62,12 +62,12 @@ def main() -> None:
         help="Additional .cpp file compiled (without coverage) and linked (repeatable)",
     )
     run_p.add_argument("--timeout", type=float, default=30.0, metavar="SEC")
-    run_p.add_argument("--compiler", default="g++", metavar="CMD")
+    run_p.add_argument("--compiler", default="clang++", metavar="CMD")
     run_p.add_argument("--gcov", default="gcov", metavar="CMD")
     run_p.add_argument(
         "--coverage-backend",
         choices=("gcov", "llvm"),
-        default="gcov",
+        default="llvm",
         help="Coverage backend: gcov or llvm (llvm-profdata + llvm-cov)",
     )
     run_p.add_argument("--llvm-profdata", default="llvm-profdata", metavar="CMD")

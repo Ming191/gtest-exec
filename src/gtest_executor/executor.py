@@ -56,9 +56,9 @@ class GTestExecutor:
         project_sources: list[str | Path] | None = None,
         extra_compile_flags: list[str] | None = None,
         timeout_sec: float = 30.0,
-        compiler: str = "g++",
+        compiler: str = "clang++",
         gcov_tool: str = "gcov",
-        coverage_backend: str = "gcov",
+        coverage_backend: str = "llvm",
         llvm_profdata: str = "llvm-profdata",
         llvm_cov: str = "llvm-cov",
     ) -> None:

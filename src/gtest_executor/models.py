@@ -257,9 +257,9 @@ class ExecutionRequest:
     # Example: ["hjson_value.cpp", "hjson_decode.cpp"] for testing hjson_parsenumber.cpp
     project_sources: list[str] = field(default_factory=list)
     timeout_sec: float = 30.0
-    compiler: str = "g++"
+    compiler: str = "clang++"
     gcov_tool: str = "gcov"
-    coverage_backend: CoverageBackend = "gcov"
+    coverage_backend: CoverageBackend = "llvm"
     llvm_profdata: str = "llvm-profdata"
     llvm_cov: str = "llvm-cov"
 

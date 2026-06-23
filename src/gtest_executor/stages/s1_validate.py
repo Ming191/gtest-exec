@@ -41,7 +41,7 @@ class S1_ValidateInput:
 
         source_path = Path(req.source_file()).resolve()
         language = self._detect_language(source_path)
-        compiler = req.compiler if req.compiler else ("gcc" if language == "c" else "g++")
+        compiler = req.compiler if req.compiler else ("clang" if language == "c" else "clang++")
 
         try:
             toolchain = self._probe_toolchain(
