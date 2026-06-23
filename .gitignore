@@ -1,0 +1,21 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Executor scratch/output artifacts
+*.gcda
+*.gcno
+*.gcov
+*.profraw
+*.profdata
+test_binary
+tmp/
+test_results/

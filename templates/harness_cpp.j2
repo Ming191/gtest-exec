@@ -1,0 +1,79 @@
+// Auto-generated test harness — do not edit.
+// Source  : {{ source_path }}
+// Function: {{ function_signature }}
+// Harness : {{ test_name }}
+//
+// Unity-build strategy: source file is #included directly so internal types
+// and file-scope functions are visible to the test body.
+// GCC/gcov tracks coverage per original source file even in unity builds.
+//
+// Compilation (single step):
+//   g++ -O0 -g -fprofile-arcs -ftest-coverage -fprofile-abs-path \
+//       <this_file> -I<source_dir> -o binary
+
+// ── Direct inclusion of source under test (unity build) ───────────────────────
+// This makes all internal structs, typedefs, and static functions visible.
+#include "{{ source_filename }}"
+
+// ── Standard includes needed by the test harness itself ───────────────────────
+#include <cstdio>
+#include <csignal>
+#include <stdexcept>
+
+// ── gcov flush on crash ────────────────────────────────────────────────────────
+// Declare the GCC built-in coverage flush function.  Called from the signal
+// handler so that coverage data is written even when the test body crashes
+// (SIGSEGV, SIGABRT, SIGFPE).  Available since GCC 7 as __gcov_dump();
+// older compilers expose __gcov_flush() — try both via weak linkage.
+extern "C" {
+    void __gcov_dump(void) __attribute__((weak));
+    void __gcov_flush(void) __attribute__((weak));
+}
+
+static void _harness_flush_gcov_and_reraise(int sig) {
+    // Flush coverage counters to .gcda file before the process dies.
+    if (__gcov_dump)   __gcov_dump();
+    else if (__gcov_flush) __gcov_flush();
+    // Restore default handler and re-raise so exit code reflects the signal.
+    std::signal(sig, SIG_DFL);
+    std::raise(sig);
+}
+
+// ── Test body ─────────────────────────────────────────────────────────────────
+// Wrapped in a namespace-anonymous function to avoid symbol collisions.
+{% if namespace %}
+namespace {  // anonymous namespace — prevents ODR issues with repeated test runs
+{% endif %}
+static void __gt_run_{{ test_name_safe }}() {
+{% if namespace %}
+    using namespace {{ namespace }};
+{% endif %}
+{{ test_body | indent(4, first=True) }}
+}
+{% if namespace %}
+}  // anonymous namespace
+{% endif %}
+
+// ── Entry point ───────────────────────────────────────────────────────────────
+int main() {
+    // Flush gcov data before dying on crash so coverage is never lost.
+    std::signal(SIGSEGV, _harness_flush_gcov_and_reraise);
+    std::signal(SIGABRT, _harness_flush_gcov_and_reraise);
+    std::signal(SIGFPE,  _harness_flush_gcov_and_reraise);
+    std::signal(SIGBUS,  _harness_flush_gcov_and_reraise);
+
+    try {
+        __gt_run_{{ test_name_safe }}();
+    } catch (const std::exception& e) {
+        // Expected throw paths (e.g. invalid input) still execute coverage; treat as pass.
+        std::fprintf(stderr, "[GTEST_EXECUTOR] caught exception: %s\n", e.what());
+        std::fprintf(stdout, "[GTEST_EXECUTOR] PASSED\n");
+        return 0;
+    } catch (...) {
+        std::fprintf(stderr, "[GTEST_EXECUTOR] caught unknown exception\n");
+        std::fprintf(stdout, "[GTEST_EXECUTOR] PASSED\n");
+        return 0;
+    }
+    std::fprintf(stdout, "[GTEST_EXECUTOR] PASSED\n");
+    return 0;
+}

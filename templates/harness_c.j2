@@ -1,0 +1,30 @@
+/* Auto-generated test harness — do not edit.
+ * Source  : {{ source_path }}
+ * Function: {{ function_signature }}
+ * Harness : {{ test_name }}
+ *
+ * Unity-build strategy: source file is #included directly so internal types
+ * and file-scope functions are visible to the test body.
+ *
+ * Compilation (single step):
+ *   gcc -O0 -g -fprofile-arcs -ftest-coverage -fprofile-abs-path \
+ *       <this_file> -I<source_dir> -o binary
+ */
+
+/* ── Direct inclusion of source under test (unity build) ──────────────────── */
+#include "{{ source_filename }}"
+
+/* ── Standard includes needed by the harness ──────────────────────────────── */
+#include <stdio.h>
+
+/* ── Test body ────────────────────────────────────────────────────────────── */
+static void __gt_run_{{ test_name_safe }}(void) {
+{{ test_body | indent(4, first=True) }}
+}
+
+/* ── Entry point ──────────────────────────────────────────────────────────── */
+int main(void) {
+    __gt_run_{{ test_name_safe }}();
+    fprintf(stdout, "[GTEST_EXECUTOR] PASSED\n");
+    return 0;
+}
