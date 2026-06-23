@@ -408,7 +408,7 @@ def _parse_llvm_cov_export(text: str, source_copy: Path) -> tuple[list[LineCover
 
     source_lines = _load_source_lines(source_copy)
     source_line_count = len(source_lines) - 1
-    line_counts: dict[int, int] = {}
+    line_counts: dict[int, int] = _llvm_region_line_counts(payload, target, source_copy.name, source_line_count)
     for segment in file_entry.get("segments", []):
         if len(segment) >= 3:
             line_no = int(segment[0])
@@ -439,6 +439,31 @@ def _parse_llvm_cov_export(text: str, source_copy: Path) -> tuple[list[LineCover
         for i in range(1, source_line_count + 1)
     ]
     return lines, branches
+
+
+def _llvm_region_line_counts(
+    payload: dict,
+    target: Path,
+    source_filename: str,
+    source_line_count: int,
+) -> dict[int, int]:
+    counts: dict[int, int] = {}
+    functions = payload.get("data", [{}])[0].get("functions", [])
+    for function in functions:
+        filenames = [Path(name) for name in function.get("filenames", [])]
+        if not any(path.name == source_filename or path.resolve() == target for path in filenames):
+            continue
+        for region in function.get("regions", []):
+            if len(region) < 5:
+                continue
+            start_line = max(1, int(region[0]))
+            end_line = min(source_line_count, int(region[2]))
+            if end_line - start_line > 2:
+                continue
+            count = int(region[4])
+            for line_no in range(start_line, end_line + 1):
+                counts[line_no] = max(counts.get(line_no, 0), count)
+    return counts
 
 
 def _looks_like_statement(source_line: str) -> bool:
