@@ -406,13 +406,17 @@ def _parse_llvm_cov_export(text: str, source_copy: Path) -> tuple[list[LineCover
     if file_entry is None:
         raise _GcovError(f"llvm-cov export did not contain source file: {source_copy.name}")
 
-    source_line_count = len(_load_source_lines(source_copy)) - 1
+    source_lines = _load_source_lines(source_copy)
+    source_line_count = len(source_lines) - 1
     line_counts: dict[int, int] = {}
     for segment in file_entry.get("segments", []):
         if len(segment) >= 3:
             line_no = int(segment[0])
             count = int(segment[2])
-            line_counts[line_no] = max(line_counts.get(line_no, 0), count)
+            # LLVM emits multiple segments per line.  The first segment is the
+            # line's entry count; later zero-width/region-end segments can have
+            # different counts and must not make an unvisited line look visited.
+            line_counts.setdefault(line_no, count)
 
     branches: list[BranchCoverage] = []
     branch_idx_by_line: dict[int, int] = {}
@@ -427,10 +431,25 @@ def _parse_llvm_cov_export(text: str, source_copy: Path) -> tuple[list[LineCover
             branch_idx_by_line[line_no] = idx + 2
 
     lines = [
-        LineCoverage(line_no=i, count=line_counts.get(i, 0), is_statement=i in line_counts)
+        LineCoverage(
+            line_no=i,
+            count=line_counts.get(i, 0),
+            is_statement=i in line_counts and _looks_like_statement(source_lines[i]),
+        )
         for i in range(1, source_line_count + 1)
     ]
     return lines, branches
+
+
+def _looks_like_statement(source_line: str) -> bool:
+    stripped = source_line.strip()
+    if not stripped:
+        return False
+    if stripped in ("{", "}", "};"):
+        return False
+    if stripped.startswith(("//", "/*", "*")):
+        return False
+    return True
 
 
 # ── gcov output parsing ───────────────────────────────────────────────────────
