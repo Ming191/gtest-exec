@@ -6,6 +6,7 @@ from pathlib import Path
 
 from gtest_executor.coverage import get_backend
 from gtest_executor.models import CompiledBinary, GeneratedFiles, StageResult, ValidatedInput
+from gtest_executor.utils import is_executable
 
 STAGE = "s3_compile"
 
@@ -167,7 +168,7 @@ class S3_Compile:
         errors: list[str] = []
         if not cb.binary_path.exists():
             errors.append(f"Binary not found: {cb.binary_path}")
-        elif not _is_executable(cb.binary_path):
+        elif not is_executable(cb.binary_path):
             errors.append(f"Binary exists but is not executable: {cb.binary_path}")
         if not cb.gcno_path.exists():
             errors.append(

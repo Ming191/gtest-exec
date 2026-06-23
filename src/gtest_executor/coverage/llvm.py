@@ -6,14 +6,17 @@ import os
 import subprocess
 from pathlib import Path
 
-from gtest_executor.coverage.base import CoverageBackend, CoverageError, build_raw_coverage, detect_function_scope, load_source_lines
+from gtest_executor.coverage.base import CoverageBackend, CoverageError, build_raw_coverage, detect_function_scope, load_source_lines, register_backend
 from gtest_executor.models import BranchCoverage, CompiledBinary, ExecutionOutput, GeneratedFiles, LineCoverage, RawCoverage, ValidatedInput
 
 _COVERAGE_FLAGS = ["-fprofile-instr-generate", "-fcoverage-mapping"]
 
 
+@register_backend("llvm")
 class LlvmCoverageBackend(CoverageBackend):
-    name = "llvm"
+    @property
+    def name(self) -> str:
+        return "llvm"
 
     def compile_flags(self) -> list[str]:
         return _COVERAGE_FLAGS

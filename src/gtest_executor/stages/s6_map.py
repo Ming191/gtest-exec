@@ -18,11 +18,9 @@ from gtest_executor.models import (
     UnvisitedStatement,
     ValidatedInput,
 )
+from gtest_executor.constants import HARNESS_EXCEPTION_EXIT
 
 STAGE = "s6_map"
-
-# Binary exit code used by our harness when an unhandled exception is thrown
-_HARNESS_EXCEPTION_EXIT = 2
 
 
 class S6_MapResult:
@@ -159,7 +157,7 @@ def _determine_status(eo: ExecutionOutput) -> str:
         return "RUNTIME_ERROR"
     if eo.exit_code == 0:
         return "PASSED"
-    if eo.exit_code == _HARNESS_EXCEPTION_EXIT:
+    if eo.exit_code == HARNESS_EXCEPTION_EXIT:
         return "RUNTIME_ERROR"
     # Exit code > 0 but not our sentinel — treat as test FAILED
     return "FAILED"

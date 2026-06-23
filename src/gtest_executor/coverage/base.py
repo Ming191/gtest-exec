@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from abc import ABC, abstractmethod
 from pathlib import Path
+from typing import Callable
 
 from gtest_executor.models import (
     BranchCoverage,
@@ -26,7 +27,11 @@ class CoverageError(Exception):
 
 
 class CoverageBackend(ABC):
-    name: str
+    @property
+    @abstractmethod
+    def name(self) -> str:
+        """Backend identifier (e.g. 'gcov', 'llvm')."""
+        ...
 
     @abstractmethod
     def compile_flags(self) -> list[str]: ...
@@ -62,14 +67,26 @@ class CoverageBackend(ABC):
     ) -> RawCoverage | None: ...
 
 
+# ── Registry pattern for coverage backends ───────────────────────────────────
+
+_BackendRegistry: dict[str, type[CoverageBackend]] = {}
+
+
+def register_backend(name: str):
+    """Decorator to register a CoverageBackend subclass."""
+
+    def decorator(cls: type[CoverageBackend]) -> type[CoverageBackend]:
+        _BackendRegistry[name] = cls
+        return cls
+
+    return decorator
+
+
 def get_backend(vi: ValidatedInput) -> CoverageBackend:
-    if vi.toolchain.coverage_backend == "llvm":
-        from gtest_executor.coverage.llvm import LlvmCoverageBackend
-
-        return LlvmCoverageBackend()
-    from gtest_executor.coverage.gcov import GcovCoverageBackend
-
-    return GcovCoverageBackend()
+    backend_name = vi.toolchain.coverage_backend
+    if backend_name not in _BackendRegistry:
+        raise CoverageError(f"Unknown coverage backend: {backend_name}")
+    return _BackendRegistry[backend_name]()
 
 
 def load_source_lines(source_copy: Path) -> tuple[str, ...]:

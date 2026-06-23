@@ -26,6 +26,12 @@ class StageResult(Generic[T]):
     stage: str
     evidence: dict[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        if self.ok and self.value is None:
+            raise ValueError(f"Stage {self.stage}: ok=True but value is None")
+        if not self.ok and not self.error:
+            raise ValueError(f"Stage {self.stage}: ok=False but error is empty")
+
     @classmethod
     def success(cls, stage: str, value: T, evidence: dict[str, Any] | None = None) -> "StageResult[T]":
         return cls(ok=True, value=value, error="", stage=stage, evidence=evidence or {})

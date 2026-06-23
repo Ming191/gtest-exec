@@ -8,20 +8,13 @@ from pathlib import Path
 
 from gtest_executor.coverage import get_backend
 from gtest_executor.models import CompiledBinary, ExecutionOutput, GeneratedFiles, StageResult, ValidatedInput
+from gtest_executor.utils import is_executable
+from gtest_executor.constants import CRASH_SIGNALS
 
 STAGE = "s4_execute"
 
 # Exit code emitted by our harness on uncaught exception (see templates)
-_HARNESS_EXCEPTION_EXIT = 2
-
-# Signals that indicate a hard crash (not a logic failure)
-_CRASH_SIGNALS = {
-    signal.SIGSEGV,
-    signal.SIGABRT,
-    signal.SIGFPE,
-    signal.SIGBUS,
-    signal.SIGILL,
-}
+from gtest_executor.constants import HARNESS_EXCEPTION_EXIT
 
 
 class S4_Execute:
@@ -87,7 +80,7 @@ class S4_Execute:
         errors: list[str] = []
         if not cb.binary_path.exists():
             errors.append(f"Binary not found: {cb.binary_path}")
-        elif not _is_executable(cb.binary_path):
+        elif not is_executable(cb.binary_path):
             errors.append(f"Binary not executable: {cb.binary_path}")
         if not cb.gcno_path.exists():
             errors.append(
@@ -172,19 +165,13 @@ class S4_Execute:
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
-def _is_executable(path: Path) -> bool:
-    import stat
-    mode = path.stat().st_mode
-    return bool(mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH))
-
-
 def _is_crash_exit(exit_code: int) -> bool:
     """True if exit code corresponds to a fatal signal (negative on Unix)."""
     if exit_code >= 0:
         return False
     sig = -exit_code
     try:
-        return signal.Signals(sig) in _CRASH_SIGNALS
+        return signal.Signals(sig).name in CRASH_SIGNALS
     except ValueError:
         return False
 

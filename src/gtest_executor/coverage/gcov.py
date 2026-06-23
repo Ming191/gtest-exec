@@ -10,6 +10,7 @@ from gtest_executor.coverage.base import (
     CoverageError,
     build_raw_coverage,
     detect_function_scope,
+    register_backend,
 )
 from gtest_executor.models import BranchCoverage, CompiledBinary, ExecutionOutput, GeneratedFiles, LineCoverage, RawCoverage, ValidatedInput
 
@@ -19,8 +20,11 @@ _LINE_RE = re.compile(r"^\s*(?P<count>[0-9]+|-|#+)\s*:\s*(?P<lineno>[0-9]+)\s*:(
 _BRANCH_RE = re.compile(r"^branch\s+(?P<idx>[0-9]+)\s+(?:taken\s+(?P<taken>[0-9]+)|not\s+taken)", re.MULTILINE)
 
 
+@register_backend("gcov")
 class GcovCoverageBackend(CoverageBackend):
-    name = "gcov"
+    @property
+    def name(self) -> str:
+        return "gcov"
 
     def compile_flags(self) -> list[str]:
         return _COVERAGE_FLAGS
