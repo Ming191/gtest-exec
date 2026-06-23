@@ -4,9 +4,9 @@ from __future__ import annotations
 import signal
 import subprocess
 import time
-import os
 from pathlib import Path
 
+from gtest_executor.coverage import get_backend
 from gtest_executor.models import CompiledBinary, ExecutionOutput, GeneratedFiles, StageResult, ValidatedInput
 
 STAGE = "s4_execute"
@@ -107,10 +107,8 @@ class S4_Execute:
         t0 = time.monotonic()
         timed_out = False
 
-        profraw_path = gf.tmp_dir / "test.profraw"
-        env = os.environ.copy()
-        if vi.toolchain.coverage_backend == "llvm":
-            env["LLVM_PROFILE_FILE"] = str(profraw_path)
+        backend = get_backend(vi)
+        env = backend.execution_env(gf)
 
         try:
             proc = subprocess.run(
@@ -132,10 +130,9 @@ class S4_Execute:
 
         elapsed_ms = (time.monotonic() - t0) * 1000
 
-        # Locate .gcda file (written by the gcov runtime after execution)
-        gcda_path = cb.gcno_path.with_suffix(".gcda")
-        if not gcda_path.exists():
-            gcda_path = None  # type: ignore[assignment]
+        coverage_data_path = backend.coverage_data_path(gf, cb)
+        gcda_path = coverage_data_path if vi.toolchain.coverage_backend == "gcov" else None
+        profraw_path = coverage_data_path if vi.toolchain.coverage_backend == "llvm" else None
 
         return ExecutionOutput(
             stdout=stdout,
@@ -143,8 +140,8 @@ class S4_Execute:
             exit_code=exit_code,
             timed_out=timed_out,
             elapsed_ms=elapsed_ms,
-            gcda_path=gcda_path if isinstance(gcda_path, Path) and gcda_path.exists() else None,
-            profraw_path=profraw_path if profraw_path.exists() else None,
+            gcda_path=gcda_path,
+            profraw_path=profraw_path,
         )
 
     # ── postconditions ───────────────────────────────────────────────────────

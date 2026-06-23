@@ -4,20 +4,12 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from gtest_executor.coverage import get_backend
 from gtest_executor.models import CompiledBinary, GeneratedFiles, StageResult, ValidatedInput
 
 STAGE = "s3_compile"
 
 # Coverage flags applied to the unity-build harness file
-_COVERAGE_FLAGS = [
-    "-fprofile-arcs",
-    "-ftest-coverage",
-    "-fprofile-abs-path",   # write .gcda next to .gcno → predictable location
-]
-_LLVM_COVERAGE_FLAGS = [
-    "-fprofile-instr-generate",
-    "-fcoverage-mapping",
-]
 _COMMON_FLAGS = ["-O0", "-g"]
 
 
@@ -102,6 +94,7 @@ class S3_Compile:
     def _execute(self, vi: ValidatedInput, gf: GeneratedFiles) -> CompiledBinary:
         include_flags = [flag for d in vi.include_dirs for flag in ("-I", str(d))]
         extra = vi.extra_flags
+        backend = get_backend(vi)
 
         # Step A: compile project dependency sources WITHOUT coverage
         # Each is compiled to a .o in tmp_dir, then linked in step B.
@@ -131,7 +124,7 @@ class S3_Compile:
             [
                 vi.toolchain.compiler,
                 *_COMMON_FLAGS,
-                *_coverage_flags(vi),
+                *backend.compile_flags(),
                 "-c", str(gf.harness_path),
                 "-o", str(harness_obj),
                 *include_flags,
@@ -141,15 +134,7 @@ class S3_Compile:
         )
         _verify_file(harness_obj, "harness.o", "compile_unity")
 
-        if vi.toolchain.coverage_backend == "gcov":
-            # gcno file for the source (tracked by original filename in unity build)
-            gcno_path = gf.tmp_dir / f"{gf.source_copy.stem}.gcno"
-            if not gcno_path.exists():
-                # Fallback: might be named after the harness file
-                gcno_path = gf.harness_path.with_suffix(".gcno")
-        else:
-            # LLVM coverage has no .gcno; use harness object as artifact sentinel.
-            gcno_path = harness_obj
+        gcno_path = backend.compile_artifact_sentinel(gf, harness_obj)
 
         # Step C: link harness.o + dep objects → binary
         binary_path = gf.tmp_dir / "test_binary"
@@ -159,7 +144,7 @@ class S3_Compile:
                 vi.toolchain.compiler,
                 str(harness_obj),
                 *[str(o) for o in dep_objs],
-                *_link_coverage_flags(vi),
+                *backend.link_flags(),
                 "-o", str(binary_path),
                 *extra,
             ],
@@ -231,18 +216,6 @@ def _run_step(step: str, cmd: list[str], cwd: Path) -> str:
             proc.returncode,
         )
     return proc.stderr  # non-fatal warnings
-
-
-def _coverage_flags(vi: ValidatedInput) -> list[str]:
-    if vi.toolchain.coverage_backend == "llvm":
-        return _LLVM_COVERAGE_FLAGS
-    return _COVERAGE_FLAGS
-
-
-def _link_coverage_flags(vi: ValidatedInput) -> list[str]:
-    if vi.toolchain.coverage_backend == "llvm":
-        return _LLVM_COVERAGE_FLAGS
-    return ["-fprofile-arcs", "-lgcov"]
 
 
 def _verify_file(path: Path, name: str, step: str) -> None:
