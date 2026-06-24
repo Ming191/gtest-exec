@@ -74,6 +74,8 @@ class S1_ValidateInput:
                     f"project_source not found: {psp}",
                     evidence={"missing_project_source": str(psp)},
                 )
+            if psp == source_path:
+                continue  # skip: already included via unity build in harness
             project_sources.append(psp)
 
         validated = ValidatedInput(

@@ -219,7 +219,13 @@ def _summarize_branches(
     decision_lines: list[int] | None = None,
     source_lines: tuple[str, ...] = (),
 ) -> tuple[CoverageSummary, list[UnvisitedBranch]]:
-    """Collapse gcov arcs into decision outcomes (TRUE/FALSE per branch line)."""
+    """Collapse coverage arcs into one decision per branch line.
+
+    Counting unit: 1 branch = 1 decision point.  A decision is *covered* when
+    both its TRUE and FALSE outcomes have been exercised at least once.  This
+    is consistent with DO-178C decision coverage terminology and makes the
+    metric directly comparable across backends (AkaUT CDG, LLVM, gcov).
+    """
     scope_start = scope.start_line if scope else 1
     condition_map = _build_condition_map(source_lines)
 
@@ -228,52 +234,63 @@ def _summarize_branches(
         by_line.setdefault(branch.line_no, []).append(branch)
 
     line_nos = decision_lines if decision_lines else sorted(by_line)
-    total_outcomes = 0
-    visited_outcomes = 0
+    total_decisions = 0
+    covered_decisions = 0
     unvisited: list[UnvisitedBranch] = []
 
     for line_no in line_nos:
         arcs = sorted(by_line.get(line_no, []), key=lambda b: b.branch_index)
         rel_line = line_no - scope_start + 1
-        true_taken = arcs[0].taken > 0 if arcs else False
-        false_taken = arcs[1].taken > 0 if len(arcs) > 1 else False
-        total_outcomes += 2
-        visited_outcomes += int(true_taken) + int(false_taken)
+        # Aggregate all short-circuit arc pairs into a single decision outcome:
+        # TRUE  = any true-arc taken (at least one sub-expression short-circuited)
+        # FALSE = any false-arc taken (at least one sub-expression evaluated false)
+        true_taken  = any(arcs[i].taken > 0     for i in range(0, len(arcs), 2)) if arcs else False
+        false_taken = any(arcs[i + 1].taken > 0 for i in range(0, len(arcs), 2) if i + 1 < len(arcs)) if arcs else False
+        total_decisions += 1
+        covered_decisions += 1 if (true_taken and false_taken) else 0
         unvisited.append(
             UnvisitedBranch(
                 line_in_function=rel_line,
                 branch_index=0,
                 true_visited=true_taken,
                 false_visited=false_taken,
-                condition=condition_map.get(line_no, ""),
+                condition=_resolve_branch_condition(
+                    line_no, condition_map, source_lines, scope
+                ),
             )
         )
 
-    return CoverageSummary(visited=visited_outcomes, total=total_outcomes), unvisited
+    return CoverageSummary(visited=covered_decisions, total=total_decisions), unvisited
 
 
 # ── condition extraction ──────────────────────────────────────────────────────
 
 _KEYWORD_RE = re.compile(r"\b(?:if|while|for)\s*\(")
+_RETURN_LOGIC_RE = re.compile(r"\breturn\s+(.+?)\s*;")
 
 
 def _build_condition_map(source_lines: tuple[str, ...]) -> dict[int, str]:
     """
     Return a mapping from absolute 1-based line number to the condition text
     of the decision node that starts on that line (the expression inside the
-    outermost parentheses of if/while/for, or the condition of a ternary).
+    outermost parentheses of if/while/for, the condition of a ternary, or a
+    short-circuit return expression using && / ||).
 
-    Attempts tree-sitter (precise, handles multi-line conditions) then falls
-    back to a single-line regex extraction.
+    Attempts tree-sitter (precise, handles multi-line conditions) then fills
+    gaps with a single-line regex extraction.
     """
     if not source_lines:
         return {}
     # source_lines[0] is "" (dummy placeholder); [1..n] are the real lines.
     source_text = "\n".join(source_lines[1:])
+    result: dict[int, str] = {}
     try:
-        return _condition_map_ts(source_text)
+        result = _condition_map_ts(source_text)
     except Exception:  # noqa: BLE001
-        return _condition_map_regex(source_lines)
+        pass
+    for lineno, cond in _condition_map_regex(source_lines).items():
+        result.setdefault(lineno, cond)
+    return result
 
 
 def _condition_map_ts(source_text: str) -> dict[int, str]:
@@ -306,7 +323,55 @@ def _condition_map_ts(source_text: str) -> dict[int, str]:
             text = src_bytes[cond_node.start_byte:cond_node.end_byte].decode("utf-8").strip()
             if text:
                 result[abs_line] = text
+
+    for node in _ts_iter_nodes(tree.root_node):
+        if node.type == "return_statement":
+            _map_return_statement(node, src_bytes, result)
+
     return result
+
+
+def _map_return_statement(node, src_bytes: bytes, result: dict[int, str]) -> None:
+    """Map short-circuit return expressions (&& / ||) to their source line(s)."""
+    value = _return_value_node(node)
+    if value is None:
+        return
+    expr = src_bytes[value.start_byte : value.end_byte].decode("utf-8").strip()
+    if not _expr_has_short_circuit(expr):
+        return
+    start_ln = value.start_point[0] + 1
+    end_ln = value.end_point[0] + 1
+    for ln, operand in _logical_operand_lines(value, src_bytes).items():
+        if ln != start_ln or start_ln == end_ln:
+            result.setdefault(ln, operand)
+    for ln in range(start_ln, end_ln + 1):
+        result[ln] = expr
+
+
+def _return_value_node(return_node):
+    for child in return_node.children:
+        if child.type not in ("return", ";"):
+            return child
+    return None
+
+
+def _expr_has_short_circuit(expr: str) -> bool:
+    return "&&" in expr or "||" in expr
+
+
+def _logical_operand_lines(node, src_bytes: bytes) -> dict[int, str]:
+    """Map each short-circuit operand to the line where it starts."""
+    if node.type == "binary_expression":
+        op_node = next((c for c in node.children if c.type in ("&&", "||")), None)
+        if op_node is not None:
+            operands = [c for c in node.children if c is not op_node]
+            out: dict[int, str] = {}
+            for operand in operands:
+                out.update(_logical_operand_lines(operand, src_bytes))
+            return out
+    line = node.start_point[0] + 1
+    text = src_bytes[node.start_byte : node.end_byte].decode("utf-8").strip()
+    return {line: text} if text else {}
 
 
 def _ts_iter_nodes(node):
@@ -325,25 +390,61 @@ def _condition_map_regex(source_lines: tuple[str, ...]) -> dict[int, str]:
     for abs_lineno in range(1, len(source_lines)):
         text = source_lines[abs_lineno]
         m = _KEYWORD_RE.search(text)
-        if not m:
-            continue
-        # Walk forward collecting balanced parens from the opening '('
-        paren_start = text.index("(", m.start())
-        depth = 0
-        chars: list[str] = []
-        for ch in text[paren_start:]:
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-                if depth == 0:
-                    break
-            if depth > 0:
-                chars.append(ch)
-        cond = "".join(chars[1:]).strip()  # drop the leading '(' we kept
-        if cond:
-            result[abs_lineno] = cond
+        if m:
+            # Walk forward collecting balanced parens from the opening '('
+            paren_start = text.index("(", m.start())
+            depth = 0
+            chars: list[str] = []
+            for ch in text[paren_start:]:
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                if depth > 0:
+                    chars.append(ch)
+            cond = "".join(chars[1:]).strip()  # drop the leading '(' we kept
+            if cond:
+                result[abs_lineno] = cond
+        ret = _return_logical_expr_from_line(text)
+        if ret:
+            result.setdefault(abs_lineno, ret)
     return result
+
+
+def _return_logical_expr_from_line(text: str) -> str:
+    m = _RETURN_LOGIC_RE.search(text)
+    if not m:
+        return ""
+    expr = m.group(1).strip()
+    return expr if _expr_has_short_circuit(expr) else ""
+
+
+def _resolve_branch_condition(
+    line_no: int,
+    condition_map: dict[int, str],
+    source_lines: tuple[str, ...],
+    scope: FunctionScope | None,
+) -> str:
+    """Resolve a human-readable branch label, including gcov line attribution gaps."""
+    if line_no in condition_map:
+        return condition_map[line_no]
+    scope_start = scope.start_line if scope else 1
+    scope_end = scope.end_line if scope else len(source_lines) - 1
+    for radius in range(1, 30):
+        for ln in (line_no + radius, line_no - radius):
+            if scope_start <= ln <= scope_end and ln in condition_map:
+                return condition_map[ln]
+    for ln in range(line_no, min(scope_end, len(source_lines) - 1) + 1):
+        cond = _return_logical_expr_from_line(source_lines[ln])
+        if cond:
+            return cond
+    for ln in range(line_no, scope_start - 1, -1):
+        cond = _return_logical_expr_from_line(source_lines[ln])
+        if cond:
+            return cond
+    return ""
 
 
 def _static_decision_lines(

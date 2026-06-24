@@ -69,7 +69,7 @@ class S5_ParseCoverage:
                 "Statement and branch coverage will be reported as zero."
             )
         if not cb.gcno_path.exists():
-            errors.append(f".gcno file missing: {cb.gcno_path}")
+            errors.append(f"Coverage compile artifact missing: {cb.gcno_path}")
         if not gf.source_copy.exists():
             errors.append(f"Source copy missing: {gf.source_copy}")
         return errors
